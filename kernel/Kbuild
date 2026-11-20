@@ -58,6 +58,13 @@ endif
 ccflags-y += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
 ccflags-y += -I$(objtree)/security/selinux -include $(srctree)/include/uapi/asm-generic/errno.h
 
+# Kernels that backported the selinux policydb flex_array -> kvmalloc conversion
+# (mainline acdf52d97f82, v5.1) use the plain array layout regardless of version.
+ifeq ($(shell grep -q "struct ebitmap \*type_attr_map_array;" $(srctree)/security/selinux/ss/policydb.h; echo $$?),0)
+ccflags-y += -DKSU_POLICYDB_KVMALLOC
+$(info -- KSU_NEXT: selinux policydb uses kvmalloc arrays)
+endif
+
 ifeq ($(filter /%,$(src)),)
 KSU_KERNEL_DIR := $(srctree)/$(src)
 else
