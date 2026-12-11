@@ -20,6 +20,7 @@
 #include "ksu.h"
 #include "feature/sulog.h"
 #include "infra/file_wrapper.h"
+#include "infra/symbol_resolver.h"
 #ifdef CONFIG_KSU_SUSFS
 #include <linux/susfs.h>
 #endif // #ifdef CONFIG_KSU_SUSFS
@@ -137,6 +138,7 @@ int __init kernelsu_init(void)
         return -ENOSYS;
     }
 
+	ksu_init_symbol_resolver();
 	ksu_feature_init();
 
 	ksu_sulog_init();
