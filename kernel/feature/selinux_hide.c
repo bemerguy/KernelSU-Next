@@ -341,55 +341,20 @@ passthrough:
     return orig_sel_write(file, ubuf, size, pos);
 }
 
-static ssize_t (*orig_proc_pid_attr_write)(struct file *, const char __user *, size_t, loff_t *) __read_mostly;
-static struct file_operations *g_proc_attr_fops;
-
-static __nocfi ssize_t ksu_proc_pid_attr_write(struct file *file, const char __user *ubuf, size_t size, loff_t *pos)
+// Called by selinux_setprocattr() instead of the context lookup, after its permission check, so
+// that hidden types get the same errors as types that don't exist.
+bool ksu_selinux_hide_setprocattr(const char *value, size_t size)
 {
     char kbuf[128];
     size_t len;
-    const char *attr_name;
 
-    if (unlikely(!ksu_selinux_hide_enabled))
-        goto passthrough;
-    if (current_uid().val < 10000)
-        goto passthrough;
+    if (current_uid().val < 10000 || unlikely(!ksu_selinux_hide_enabled))
+        return false;
 
-    attr_name = file->f_path.dentry->d_name.name;
-    if (!attr_name || strcmp(attr_name, "current"))
-        goto passthrough;
-
-    len = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;
-    if (copy_from_user(kbuf, ubuf, len))
-        goto passthrough;
+    len = min(size, sizeof(kbuf) - 1);
+    memcpy(kbuf, value, len);
     kbuf[len] = '\0';
-
-    if (ksu_should_hide_context(kbuf)) {
-        pr_info_ratelimited("selinux_hide: attr/current blocked: %.40s\n", kbuf);
-        return -EINVAL;
-    }
-
-passthrough:
-    return orig_proc_pid_attr_write(file, ubuf, size, pos);
-}
-
-static void ksu_hook_proc_attr_write(void)
-{
-    struct file_operations *fops;
-    int ret;
-
-    if (orig_proc_pid_attr_write)
-        return;
-
-    fops = ksu_resolve_fops("/proc/self/attr/current");
-    if (!fops || !fops->write)
-        return;
-
-    g_proc_attr_fops = fops;
-    orig_proc_pid_attr_write = fops->write;
-    ret = ksu_patch_fops_slot((void **)&fops->write, ksu_proc_pid_attr_write);
-    if (ret)
-        pr_warn("selinux_hide: proc_attr hook failed: %d\n", ret);
+    return ksu_should_hide_context(kbuf);
 }
 
 static void ksu_hook_transaction_write(void)
@@ -538,7 +503,6 @@ try_again:
 
 skip_status:
     ksu_hook_transaction_write();
-    ksu_hook_proc_attr_write();
     return 0;
 }
 
@@ -548,7 +512,6 @@ void ksu_selinux_hide_handle_second_stage(void)
         ksu_prepare_fake_status_page();
     ksu_hook_status_open();
     ksu_hook_transaction_write();
-    ksu_hook_proc_attr_write();
 }
 
 void ksu_selinux_hide_handle_post_fs_data(void)
@@ -557,7 +520,6 @@ void ksu_selinux_hide_handle_post_fs_data(void)
         ksu_prepare_fake_status_page();
     ksu_hook_status_open();
     ksu_hook_transaction_write();
-    ksu_hook_proc_attr_write();
 }
 
 void __init ksu_selinux_hide_init(void)
@@ -581,8 +543,4 @@ void __exit ksu_selinux_hide_exit(void)
         ksu_patch_fops_slot((void **)&g_sel_context_fops->write, orig_sel_write);
     if (g_status_fops && orig_status_open)
         ksu_patch_fops_slot((void **)&g_status_fops->open, orig_status_open);
-    if (g_proc_attr_fops && orig_proc_pid_attr_write) {
-        ksu_patch_fops_slot((void **)&g_proc_attr_fops->write, orig_proc_pid_attr_write);
-        orig_proc_pid_attr_write = NULL;
-    }
 }
